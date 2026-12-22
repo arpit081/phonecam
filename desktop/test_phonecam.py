@@ -1,5 +1,7 @@
 """Run with: python test_phonecam.py"""
+import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -9,6 +11,7 @@ import av
 import numpy as np
 
 import phonecam
+import phonecam_app
 
 
 def encoded_frames():
@@ -144,6 +147,10 @@ pc.close()
 phone.close()
 
 
+assert [phonecam_app.is_newer(*versions) for versions in (
+    ("1.1", "1.0"), ("v1.10", "1.9"), ("2", "1.9"), ("1.1", "1.1"), ("1.1.0", "1.1"), ("1.0", "1.1"))] == [True] * 3 + [False] * 3
+
+
 def capture(size, pixel_format, fps="30"):
     """Read a picture from the PhoneCam webcam the way a video app does."""
     options = {"video_size": size, "pixel_format": pixel_format, "framerate": fps}
@@ -201,4 +208,34 @@ if sys.platform == "win32":
         camera.blank()
     assert capture("640x480", "nv12")[:480].max() < 30, "black after blank"
     camera.close()
+elif os.path.exists("/dev/video0"):  # needs v4l2loopback
+    camera = phonecam.LinuxCamera()
+    camera.offer(320, 240, 30)
+    assert camera.wanted() == (0, 0, 0), "nobody uses it yet"
+    stop = threading.Event()
+
+    def feed():
+        while not stop.is_set():
+            camera.send(phonecam.to_nv12(frames[0], 0))
+            time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=feed)
+    feeder.start()
+    app = subprocess.Popen([sys.executable, "-c", """if True:
+        import av, time
+        with av.open("/dev/video0", format="v4l2") as webcam:
+            for count, frame in enumerate(webcam.decode(video=0)):
+                if count == 60:
+                    image = frame.to_ndarray(format="gray")
+                    print(frame.width, frame.height, image[10, 10] > 200, image[230, 310] < 50)
+                    break"""], stdout=subprocess.PIPE, text=True)
+    time.sleep(1.5)
+    assert camera.wanted() == (320, 240, 30), "an app uses it"
+    assert app.communicate(timeout=10)[0].split() == ["320", "240", "True", "True"]
+    time.sleep(1.1)
+    assert camera.wanted() == (0, 0, 0), "the app closed it"
+    stop.set()
+    feeder.join()
+    camera.close()
+    print("Linux webcam works")
 print("ok")

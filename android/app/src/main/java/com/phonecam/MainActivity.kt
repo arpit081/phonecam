@@ -21,8 +21,10 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import kotlin.concurrent.thread
 
 private const val REQUEST_FIRST_START = 0
 private const val REQUEST_AGAIN = 1
@@ -53,6 +55,10 @@ class MainActivity : Activity() {
                 setOnClickListener { allow(permission) }
             }
         }
+        val updateButton = Button(this).apply {
+            text = "Check for updates"
+            setOnClickListener { update(this) }
+        }
         val stopButton = Button(this).apply {
             text = "Stop"
             setOnClickListener {
@@ -69,6 +75,7 @@ class MainActivity : Activity() {
             addView(rateButton, LinearLayout.LayoutParams(-2, -2))
             addView(sizeButton, LinearLayout.LayoutParams(-2, -2))
             allowButtons.values.forEach { addView(it, LinearLayout.LayoutParams(-2, -2)) }
+            addView(updateButton, LinearLayout.LayoutParams(-2, -2))
             addView(stopButton, LinearLayout.LayoutParams(-2, -2))
         })
         val settings = getSharedPreferences("settings", MODE_PRIVATE)
@@ -76,6 +83,26 @@ class MainActivity : Activity() {
             settings.edit().putBoolean("asked", true).apply()
             val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS).filterNot { isAllowed(it) }
             if (missing.isEmpty()) askRunLocked() else requestPermissions(missing.toTypedArray(), REQUEST_FIRST_START)
+        }
+    }
+
+    /** Opens the download of a newer version; Android itself asks before it installs. */
+    private fun update(button: Button) {
+        button.isEnabled = false
+        thread {
+            val current = packageManager.getPackageInfo(packageName, 0).versionName!!
+            val message = try {
+                val latest = findUpdate(current)
+                if (latest != null) startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD)))
+                if (latest != null) "Downloading version $latest. Open the file to install it." else "Version $current is the newest."
+            } catch (e: Exception) { // offline, GitHub's limit, or no browser
+                Log.w("PhoneCam", "Update check failed", e)
+                "Could not check for updates. Is the phone online?"
+            }
+            runOnUiThread {
+                button.isEnabled = true
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 

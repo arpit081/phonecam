@@ -5,12 +5,13 @@ with the whole sensor (usually 4:3) at 30 fps, so nothing is cropped off, with s
 also lists every rate from 24 to 120 fps that Android offers for the chosen camera; the fast ones may be 16:9. Rate and resolution can
 be changed while streaming, over USB and Wi-Fi; `phonecam.py` prints what the phone reports for each camera.
 
-On Windows the phone's camera is only on while an app on the PC shows the webcam, and it films no larger or faster than
-that app asks for. On Linux it stays on while `phonecam.py` runs.
+To save battery, the phone's camera is only on while an app on the PC shows the webcam. On Windows it also films no larger
+or faster than that app asks for; on Linux, lower the resolution in the phone app instead.
 
 
 ## Download
 - [**Windows app**](https://github.com/arpit081/phonecam/releases/latest/download/PhoneCam.exe)
+- [**Linux app**](https://github.com/arpit081/phonecam/releases/latest/download/PhoneCam.deb) (Debian, Ubuntu, Mint)
 - [**Android app**](https://github.com/arpit081/phonecam/releases/latest/download/PhoneCam.apk)
 
 
@@ -24,6 +25,9 @@ notifications, and to run in the background; an "Allow" button stays on its scre
 last one, some phones pause the app soon after the screen turns off and Wi-Fi cannot reach it. Over USB, `phonecam.py` wakes the app
 itself. The code stays the same, also after reinstalling an app built with the same signing key.
 
+**Check for updates**, in the phone app and in the PC app, downloads a newer release if there is one. For a new release, raise
+`VERSION` in `desktop/phonecam_app.py` and both versions in `android/app/build.gradle.kts`, and use the same version as tag.
+
 ## Windows app
 
 Double-click `PhoneCam.exe`, enter the code shown on the phone and click Connect. It needs no Python, adb or administrator
@@ -33,6 +37,16 @@ use the webcam. It keeps its files in `%LOCALAPPDATA%\PhoneCam`.
 Build it in `desktop`, with `requirements.txt` and `pyinstaller` installed in `desktop/.venv`; the result is `desktop/dist/PhoneCam.exe`:
 
     build.cmd
+
+## Linux app
+
+Install `PhoneCam.deb` with `sudo apt install ./PhoneCam.deb`, or by opening it, and start PhoneCam from the menu. This also
+installs the virtual camera (`v4l2loopback`) and `adb`. If no camera is found, restart the PC. With Secure Boot on, Ubuntu
+asks for a password during the installation, and for the same one at the next start; without that the camera cannot load.
+Apps keep the picture size from when PhoneCam connected; to change it, close them, click Stop and then Connect.
+
+GitHub builds and tests the package on every push and adds it to each release (`.github/workflows/linux.yml`). To build it
+yourself, run `desktop/build-linux.sh` on Ubuntu.
 
 ## PC, from the command line (Windows and Linux)
 

@@ -1,0 +1,64 @@
+name: Linux app
+on:
+  push:
+    paths: [desktop/**, .github/workflows/linux.yml]
+  release:
+    types: [published]
+permissions:
+  contents: write # adds PhoneCam.deb to the release
+jobs:
+  build:
+    runs-on: ubuntu-22.04 # the oldest one, so that the app also runs on newer systems
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y tk
+      - run: pip install -r desktop/requirements.txt pyinstaller
+      - run: sh desktop/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: PhoneCam.deb, path: desktop/dist/PhoneCam.deb }
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: PhoneCam.deb }
+      - name: Install like a user does
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)" xvfb imagemagick tk
+          sudo apt-get install -y ./PhoneCam.deb
+          ls -l /dev/video0 && sudo chmod 666 /dev/video0 # on a desktop the logged-in user already has access
+      - name: Webcam
+        run: |
+          pip install -r desktop/requirements.txt
+          cd desktop && python test_phonecam.py
+      - name: Window
+        run: |
+          export DISPLAY=:9
+          Xvfb :9 -screen 0 800x600x24 &
+          sleep 2
+          mkdir -p ~/.config/PhoneCam
+          echo '{"code": "12345678", "link": "usb"}' > ~/.config/PhoneCam/settings.json
+          phonecam &
+          sleep 8
+          import -window root window.png
+          kill %2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: window, path: window.png }
+  publish:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: PhoneCam.deb }
+      - run: gh release upload "$TAG" PhoneCam.deb --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

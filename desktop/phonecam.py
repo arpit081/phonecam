@@ -25,7 +25,8 @@ else:
 PORT = 8474
 FOLDER = os.path.dirname(os.path.abspath(__file__))  # where phonecam.dll is
 MAX_FRAME = 64 * 1024 * 1024
-SETUP_HELP = "No virtual camera found. Run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=PhoneCam"
+SETUP_HELP = ("No virtual camera found. Restart the PC, or run: "
+              "sudo modprobe v4l2loopback exclusive_caps=1 card_label=PhoneCam")
 
 
 class Refused(Exception):
@@ -256,9 +257,11 @@ class WindowsCamera:
 
 class LinuxCamera:
     """v4l2loopback cannot change size while an app uses it, so every picture is fitted into the first landscape size.
-    It also cannot tell whether an app uses it, so the phone's camera stays on."""
+    It does not tell whether an app uses it, so look for programs that have it open."""
     device = None
     camera = None
+    used = False
+    checked = 0
 
     def offer(self, width, height, fps):
         if self.camera:
@@ -268,9 +271,28 @@ class LinuxCamera:
         except RuntimeError as error:
             raise SystemExit(f"{SETUP_HELP}\n\n{error}")
         self.device = self.camera.device
+        self.blank()  # apps list the camera only after its first picture
+
+    def in_use(self):
+        """Whether another program of this user has the camera open."""
+        for process in os.listdir("/proc"):
+            if not process.isdigit() or int(process) == os.getpid():
+                continue
+            try:
+                for file in os.scandir(f"/proc/{process}/fd"):
+                    if os.readlink(file.path) == self.device:
+                        return True
+            except OSError:  # it just ended, or belongs to another user
+                continue
+        return False
 
     def wanted(self):
-        return (self.camera.width, self.camera.height, int(self.camera.fps)) if self.camera else (0, 0, 0)
+        if not self.camera:
+            return 0, 0, 0
+        if time.monotonic() - self.checked > 1:  # looking through all programs takes a few milliseconds
+            self.used = self.in_use()
+            self.checked = time.monotonic()
+        return (self.camera.width, self.camera.height, int(self.camera.fps)) if self.used else (0, 0, 0)
 
     def send(self, image):
         self.camera.send(fit(image, self.camera.width, self.camera.height))

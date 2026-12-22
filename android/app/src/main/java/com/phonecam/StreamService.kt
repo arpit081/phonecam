@@ -199,10 +199,10 @@ class StreamService : Service() {
 
     /** Everything that costs power besides the camera itself is only on while an app on the PC shows the picture. */
     @SuppressLint("WakelockTimeout") // the PC decides how long
-    private fun setAwake(awake: Boolean) {
+    private fun setAwake(awake: Boolean, overWifi: Boolean = false) {
         if (awake) {
             wakeLock.acquire()
-            wifiLock.acquire()
+            if (overWifi) wifiLock.acquire()
             orientation.enable()
         } else {
             orientation.disable()
@@ -405,7 +405,7 @@ class StreamService : Service() {
 
         private fun show(id: String, modes: CameraModes, next: Mode) {
             if (camera?.id == id && mode == next) return
-            setAwake(true)
+            setAwake(true, overWifi = !socket.inetAddress.isLoopbackAddress) // USB arrives from the phone itself
             stopEncoder()
             if (camera?.id != id) {
                 camera?.close()
@@ -445,7 +445,7 @@ class StreamService : Service() {
             val codec = MediaCodec.createByCodecName(name)
             encoder = codec
             val pixels = mode.width * mode.height
-            val bitrate = (pixels * 8 * sqrt(mode.fps / 30.0)).toInt().coerceAtLeast(12_000_000)
+            val bitrate = (pixels * 8 * sqrt(mode.fps / 30.0)).toInt().coerceAtLeast(4_000_000)
             codec.configure(MediaFormat.createVideoFormat(mime, mode.width, mode.height).apply {
                 setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps)
                 setInteger(MediaFormat.KEY_OPERATING_RATE, mode.fps) // no faster, so no hotter, than needed

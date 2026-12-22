@@ -7,8 +7,8 @@ android {
         applicationId = "com.phonecam"
         minSdk = 29
         targetSdk = 36 // 37 adds a runtime permission for local network access
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 }
 
