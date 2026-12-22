@@ -1,0 +1,4 @@
+LIBRARY phonecam
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

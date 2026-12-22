@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.gradle/
+build/
+local.properties
+.kotlin/
+dist/
+release/
+*.jks
