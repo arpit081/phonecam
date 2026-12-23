@@ -5,9 +5,11 @@ cd "$(dirname "$0")"
 VERSION=$(sed -n 's/^VERSION = "\([0-9.]*\)".*/\1/p' phonecam_app.py)
 ROOT=build/deb
 rm -rf "$ROOT" dist/phonecam
-pyinstaller --noconfirm --onedir --windowed --name phonecam --specpath build phonecam_app.py
+pyinstaller --noconfirm --onedir --windowed --name phonecam --specpath build \
+  --add-data "$PWD/icon.png:." --add-data "$PWD/lens.png:." --hidden-import PIL._tkinter_finder phonecam_app.py
 
-mkdir -p "$ROOT/DEBIAN" "$ROOT/opt" "$ROOT/usr/bin" "$ROOT/usr/share/applications" "$ROOT/usr/lib/modules-load.d" "$ROOT/usr/lib/modprobe.d"
+mkdir -p "$ROOT/DEBIAN" "$ROOT/opt" "$ROOT/usr/bin" "$ROOT/usr/share/applications" "$ROOT/usr/lib/modules-load.d" "$ROOT/usr/lib/modprobe.d" "$ROOT/usr/share/icons/hicolor/256x256/apps"
+cp icon.png "$ROOT/usr/share/icons/hicolor/256x256/apps/phonecam.png"
 cp -r dist/phonecam "$ROOT/opt/phonecam"
 ln -s /opt/phonecam/phonecam "$ROOT/usr/bin/phonecam"
 echo v4l2loopback > "$ROOT/usr/lib/modules-load.d/phonecam.conf"
@@ -18,7 +20,7 @@ Type=Application
 Name=PhoneCam
 Comment=Use your phone as a webcam
 Exec=/usr/bin/phonecam
-Icon=camera-web
+Icon=phonecam
 Categories=AudioVideo;Video;
 StartupWMClass=PhoneCam
 END
@@ -27,7 +29,7 @@ Package: phonecam
 Version: $VERSION
 Architecture: amd64
 Maintainer: PhoneCam <https://github.com/arpit081/phonecam>
-Depends: v4l2loopback-dkms, adb, ca-certificates, xdg-utils, libx11-6, libxft2, libxss1
+Depends: v4l2loopback-dkms, adb, ca-certificates, xdg-utils, libx11-6, libxft2, libxss1, pulseaudio-utils
 Recommends: android-sdk-platform-tools-common
 Section: video
 Priority: optional

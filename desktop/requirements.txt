@@ -1,3 +1,8 @@
 av>=19
 numpy
+customtkinter>=5.2
+pillow
+segno
+pystray; sys_platform == "win32"
+sounddevice; sys_platform == "win32"
 pyvirtualcam>=0.15; sys_platform == "linux"

@@ -1,0 +1,6 @@
+<!-- A phone with a lens -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#EDEDED" android:fillType="evenOdd"
+        android:pathData="M42,26h24a7,7 0,0 1,7 7v42a7,7 0,0 1,-7 7h-24a7,7 0,0 1,-7 -7v-42a7,7 0,0 1,7 -7z M54,42a12,12 0,1 0,0.01 0z" />
+    <path android:fillColor="#FF6B2C" android:pathData="M54,47a7,7 0,1 0,0.01 0z" />
+</vector>

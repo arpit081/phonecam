@@ -1,8 +1,11 @@
 """Run with: python test_phonecam.py"""
 import os
 import socket
+import shutil
+import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from fractions import Fraction
@@ -12,6 +15,7 @@ import numpy as np
 
 import phonecam
 import phonecam_app
+import picture
 
 
 def encoded_frames():
@@ -54,18 +58,47 @@ class FakeCamera:
         self.blanks += 1
 
 
-def connect(greeting):
-    pc, phone = socket.socketpair()
-    phone.settimeout(5)
-    phone.sendall(greeting)
-    return pc, phone, phonecam.Phone(pc, "12345678", 1440)
+PAIRING = phonecam.Pairing(bytes(range(32)))
+assert PAIRING.code == "phonecam:1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+# PairingTest.kt checks the same values: both sides must agree.
+assert PAIRING.id == "630dcd2966c43366"
+assert PAIRING.proof("pc", b"certificate") == "204cf0018f7c38db58b5f6cc30c8e94c88df4cc05af2ded28d06a2288fc66e18"
+
+folder = tempfile.mkdtemp()
+subprocess.run([shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=phone", "-keyout", f"{folder}/key", "-out", f"{folder}/cert"],
+               check=True, capture_output=True)
+with open(f"{folder}/cert") as file:
+    CERTIFICATE = ssl.PEM_cert_to_DER_cert(file.read())
 
 
-def refusal(greeting):
+def connect(answer=None):
+    """A PC and a stand-in phone, connected and encrypted. answer(request) is what the phone replies."""
+    pc, plain = socket.socketpair()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(f"{folder}/cert", f"{folder}/key")
+    phone = []
+
+    def phone_side():
+        phone.append(context.wrap_socket(plain, server_side=True))
+        phone[0].settimeout(5)
+        request = phone[0].recv(300).decode()
+        assert request == f"PC4 {PAIRING.id} {PAIRING.proof('pc', CERTIFICATE)} 1440\n", request
+        phone[0].sendall((answer or f"OK4 {PAIRING.proof('phone', CERTIFICATE)} Test phone\n").encode())
+    thread = threading.Thread(target=phone_side)
+    thread.start()
     try:
-        connect(greeting)
-    except phonecam.Refused as error:
-        return str(error)
+        return pc, phonecam.Phone(pc, PAIRING, 1440), thread, phone
+    except BaseException:
+        thread.join()
+        raise
+
+
+def failure(answer):
+    try:
+        connect(answer)
+    except Exception as error:
+        return type(error)
 
 
 def bright_corner(image):
@@ -80,31 +113,36 @@ packets = encoded_frames()
 decoder = phonecam.create_decoder("h264")
 frames = [frame for packet in packets for frame in decoder.decode(av.Packet(packet))]
 assert len(frames) == 5
-assert bright_corner(phonecam.to_nv12(frames[0], 0)) == ((320, 240), "tl")
-assert bright_corner(phonecam.to_nv12(frames[0], 90)) == ((240, 320), "tr")
-assert bright_corner(phonecam.to_nv12(frames[0], 180)) == ((320, 240), "br")
-assert bright_corner(phonecam.to_nv12(frames[0], 270)) == ((240, 320), "bl")
+assert bright_corner(picture.to_nv12(frames[0], 0)) == ((320, 240), "tl")
+assert bright_corner(picture.to_nv12(frames[0], 90)) == ((240, 320), "tr")
+assert bright_corner(picture.to_nv12(frames[0], 180)) == ((320, 240), "br")
+assert bright_corner(picture.to_nv12(frames[0], 270)) == ((240, 320), "bl")
 
 # A whole session: the camera turns on only when an app needs it, survives a camera switch, and turns off again.
-pc, phone, connection = connect(b"OK3\n")
-camera = FakeCamera()
-errors = []
+pc, connection, thread, phones = connect()
+thread.join()
+phone = phones[0]
+assert connection.name == "Test phone"
+studio = phonecam.Studio()
+studio.cam = camera = FakeCamera()
+errors, wakes, heard = [], [], []
+
+
+class FakeMicrophone:
+    write = heard.append
 
 
 def pc_side():
     try:
-        phonecam.stream(connection, camera, 0)
+        phonecam.stream(connection, studio)
     except ConnectionError as error:
         errors.append(str(error))
 
 
-wakes = []
-connection.wake = lambda: wakes.append(connection.want)
 connection.GRACE = 0.2
+connection.wake = lambda: wakes.append(connection.want)
 receiver = threading.Thread(target=pc_side)
 receiver.start()
-assert phone.recv(100) == b"12345678 1440\n"
-time.sleep(0.2)
 phone.sendall(message(ord("O"), b"320 240 30"))
 assert phone.recv(100) == b"320 240 30\n"
 for _ in range(2):  # the second round is a camera switch
@@ -114,28 +152,80 @@ while len(camera.images) < 10 and time.time() < deadline:
     time.sleep(0.01)
 assert len(camera.images) == 10 and bright_corner(camera.images[9]) == ((240, 320), "tr")
 assert camera.offered == (320, 240, 30)
+studio.microphone = FakeMicrophone
+assert phone.recv(100) == b"mic 1\n"
+phone.sendall(message(ord("A"), b"sound"))
+studio.record = True
+assert phone.recv(100) == b"rec 1\n"
+phone.sendall(message(ord("S"), b"0"))  # this phone cannot record
+time.sleep(0.3)
+assert not studio.record and heard == [b"sound"]
+studio.still = "brb"  # the phone's camera rests, and nobody hears you
+phone.sendall(message(ord("A"), b"secret"))
+assert phone.recv(100) == b"0 0 0\n"
+phone.sendall(b"".join(message(1, p) for p in packets))  # were still on their way
+time.sleep(0.2)
+assert len(camera.images) == 10 and camera.blanks == 0 and heard == [b"sound"]
+studio.still = None
+assert phone.recv(100) == b"320 240 30\n"
 camera.want = (0, 0, 0)
-assert phone.recv(100) == b"0 0 0\n" and camera.blanks == 1
-assert wakes == [(320, 240, 30)], "wake the app when the camera turns on, not when it turns off"
-phone.sendall(message(1, packets[0]))  # was still on its way
+assert phone.recv(100) == b"0 0 0\n"
+time.sleep(0.1)
+assert camera.blanks == 1
+assert wakes.count((320, 240, 30)) == 4, wakes  # camera on twice, microphone, recording; not when it turns off
 phone.sendall(message(ord("E"), b"camera error 4"))
 receiver.join(5)
-assert errors == ["phone: camera error 4"] and len(camera.images) == 10
+assert errors == ["phone: camera error 4"]
 pc.close()
 phone.close()
 
-tall = phonecam.fit(phonecam.to_nv12(frames[0], 90), 320, 240)  # 240x320 becomes 180x240 with bars of 70
+# Still pictures, also without a phone.
+studio.still, stop = "brb", threading.Event()
+studio.last, studio.previewing = None, True
+keeper = threading.Thread(target=studio.keep_still, args=(stop,))
+keeper.start()
+time.sleep(0.7)
+stop.set()
+keeper.join()
+assert camera.images[-1].shape == (1080, 1280) and camera.images[-1][:720].max() > 200 and studio.preview.shape == (360, 640, 3)
+
+# Desk mode: a page seen at an angle becomes a full rectangle, in the right colours.
+page = np.zeros((480, 640, 3), np.uint8)
+corners = [(0.25, 0.2), (0.75, 0.2), (0.95, 0.9), (0.05, 0.9)]
+for y in range(96, 432):
+    edge = (y - 96) / 336 * 0.2
+    page[y, int((0.25 - edge) * 640):int((0.75 + edge) * 640)] = (255, 0, 0) if y < 200 else (0, 0, 255)
+flat = picture.straighten(av.VideoFrame.from_ndarray(page, format="rgb24").reformat(format="nv12").to_ndarray(), corners, 1280, 720)
+width, height = picture.size_of(flat)
+assert width <= 1280 and height <= 720 and max(width / 1280, height / 720) > 0.99
+colours = av.VideoFrame.from_ndarray(flat, format="nv12").to_ndarray(format="rgb24")
+for x in (20, width - 20):
+    assert colours[20, x, 0] > 200 and colours[20, x, 2] < 60, colours[20, x]
+    assert colours[-20, x, 2] > 200 and colours[-20, x, 0] < 60, colours[-20, x]
+picture.straighten(flat, [(0, 0)] * 4, 1280, 720)  # impossible corners do not crash
+
+tall = picture.fit(picture.to_nv12(frames[0], 90), 320, 240)  # 240x320 becomes 180x240 with bars of 70
 assert tall.shape == (360, 320)
 assert tall[50, 60] < 30 and tall[50, 100] < 30 and tall[50, 200] > 200 and tall[50, 260] < 30
-black = phonecam.fit(np.array([[16, 16], [16, 16], [128, 128]], np.uint8), 320, 240)
+black = picture.fit(np.array([[16, 16], [16, 16], [128, 128]], np.uint8), 320, 240)
 assert (black[:240] == 16).all() and (black[240:] == 128).all()
 
-assert "older version" in refusal(b"OK2 hevc 320 240\n")
-assert refusal(b"ERR wrong code\n") == "wrong code"
+assert failure("ERR not paired\n") is phonecam.NotPaired
+assert failure("OK4 " + "0" * 64 + " Somebody else\n") is ConnectionError
+pc, old_phone = socket.socketpair()  # phones before 1.2 answer without encryption
+old_phone.sendall(b"ERR wrong code\n")
+try:
+    phonecam.Phone(pc, PAIRING, 1440)
+    raise AssertionError("must refuse")
+except phonecam.Refused as error:
+    assert "older version" in str(error)
+pc.close()
+old_phone.close()
 
 
 # Stop ends a silent connection.
-pc, phone, connection = connect(b"OK3\n")
+pc, connection, thread, phones = connect()
+thread.join()
 connection.stop.set()
 assert list(connection.messages()) == []
 try:
@@ -144,7 +234,7 @@ try:
 except ConnectionError:
     pass
 pc.close()
-phone.close()
+phones[0].close()
 
 
 assert [phonecam_app.is_newer(*versions) for versions in (
@@ -172,12 +262,12 @@ if sys.platform == "win32":
         raise AssertionError("only one may run")
     except SystemExit:
         pass
-    picture = phonecam.to_nv12(frames[0], 0)
+    shown = picture.to_nv12(frames[0], 0)
     stop = threading.Event()
 
     def feed():
         while not stop.is_set():
-            camera.send(picture)
+            camera.send(shown)
             time.sleep(1 / 30)
 
     feeder = threading.Thread(target=feed)
@@ -188,7 +278,7 @@ if sys.platform == "win32":
             wide = capture("1280x720", pixel_format)  # 4:3 in 16:9: whole picture, 160 px black bars
             assert wide[100, 150] < 30 and wide[100, 170] > 200 and wide[100, 1129] < 30, "bars"
             assert wide[350, 600] > 200 and wide[370, 600] < 30, "scaling"
-        picture = phonecam.to_nv12(frames[0], 90)  # phone turned to portrait while streaming
+        shown = picture.to_nv12(frames[0], 90)  # phone turned to portrait while streaming
         time.sleep(0.2)
         with av.open("video=PhoneCam", format="dshow", options={"video_size": "1280x720", "framerate": "60"}) as webcam:
             next(webcam.decode(video=0))
@@ -216,7 +306,7 @@ elif os.path.exists("/dev/video0"):  # needs v4l2loopback
 
     def feed():
         while not stop.is_set():
-            camera.send(phonecam.to_nv12(frames[0], 0))
+            camera.send(picture.to_nv12(frames[0], 0))
             time.sleep(1 / 30)
 
     feeder = threading.Thread(target=feed)

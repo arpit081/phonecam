@@ -40,10 +40,8 @@ jobs:
       - name: Window
         run: |
           export DISPLAY=:9
-          Xvfb :9 -screen 0 800x600x24 &
+          Xvfb :9 -screen 0 800x900x24 &
           sleep 2
-          mkdir -p ~/.config/PhoneCam
-          echo '{"code": "12345678", "link": "usb"}' > ~/.config/PhoneCam/settings.json
           phonecam &
           sleep 8
           import -window root window.png
